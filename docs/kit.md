@@ -14,10 +14,14 @@ The kit does not include the Bernstein helper, cloud clients or model files.
 
 ## Verify
 
-Save `roplu-0.2.1-kit.zip` and the **outer** `SHA256SUMS` in a new directory.
-Open a terminal there. The GitHub release lists other files in the same
-manifest. You only need the kit ZIP. On macOS or Linux, use Python 3.12+
-to check its exact entry before extracting anything.
+For the published [0.2.0 release](https://github.com/sipyourdrink-ltd/roplu/releases/tag/v0.2.0),
+follow the [0.2.0 kit guide](https://github.com/sipyourdrink-ltd/roplu/blob/v0.2.0/docs/kit.md).
+
+For this 0.2.1 kit, use a successful [CI run](https://github.com/sipyourdrink-ltd/roplu/actions/workflows/ci.yml)
+for the exact source commit you intend to install. In its `roplu-distributions-<commit-sha>`
+artifact, find `roplu-0.2.1-kit.zip` and the **outer** `SHA256SUMS` under `kit/`.
+Save those two files in a new directory and open a terminal there. On macOS
+or Linux, use Python 3.12+ to check the exact entry before extracting the kit.
 
 ```sh
 python3 -I - <<'PY'

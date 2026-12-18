@@ -66,12 +66,13 @@ Keep the state until every attempt is released.
 
 Stop any local dashboard and controller commands. Verify that all attempts
 are released and that you can discard the demo history and artifacts. From
-the same checkout, remove only the directories created above. Omit the
-second and third lines to retain state, including when replacing a failed
-installation. The Docker cache stays intact.
+the same checkout, remove only the directories created above. Keep
+`state` to retain the demo history or `dist` to keep the build artifacts.
+Run the final `rmdir` only after removing all three directories.
 
 ```sh
 rm -rf "$PWD/.roplu-demo/controller"
 rm -rf "$PWD/.roplu-demo/state"
+rm -rf "$PWD/.roplu-demo/dist"
 rmdir "$PWD/.roplu-demo"
 ```

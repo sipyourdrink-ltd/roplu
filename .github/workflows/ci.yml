@@ -92,6 +92,8 @@ jobs:
           docker pull --platform linux/amd64 "$image"
           docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}' | grep -x linux/amd64
           make test
+      - name: Run the README Quick start against the local worker
+        run: python3.12 tools/check_quickstart.py
       - name: Upload verified distribution files
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -169,3 +171,8 @@ jobs:
       - name: Validate four cloud recipes and run their mocked plans
         run: |
           PATH="$INVENTORY_DIR/bin:/usr/bin:/bin" python3.12 -I -B deployment/cloud/tests/check.py --download
+
+  pypi-verify:
+    if: github.repository == 'sipyourdrink-ltd/roplu'
+    needs: [check, console, inventory]
+    uses: ./.github/workflows/pypi-publish.yml

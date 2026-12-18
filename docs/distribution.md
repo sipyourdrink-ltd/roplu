@@ -48,8 +48,10 @@ and record their digests in the job summary.
 
 An approved publication reuses the same wheel and source distribution from
 that CI run. It requires explicit `publish` opt-in and approval through the
-protected `pypi` environment. The publishing job requires the version to be absent
-from PyPI and compares the public PyPI file digests after upload.
+protected `pypi` environment. The publishing job rechecks the environment
+policy and its recorded approval, requires the version to be absent from
+PyPI, and compares the public file digests after upload. A publish request
+uses the first attempt of a fresh dispatch.
 
 ## Contents and scope
 

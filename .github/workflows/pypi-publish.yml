@@ -35,8 +35,12 @@ jobs:
     outputs:
       sums_sha: ${{ steps.stage.outputs.sums_sha }}
       version: ${{ steps.stage.outputs.version }}
+      policy_sha: ${{ steps.protection.outputs.policy_sha }}
+      bundle_id: ${{ steps.bundle.outputs.artifact-id }}
+      bundle_digest: ${{ steps.bundle.outputs.artifact-digest }}
     steps:
       - name: Validate the approved main CI run and its exact artifact
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -58,10 +62,15 @@ jobs:
             [.[].jobs[] | select(.status == "completed" and .conclusion == "success") | .name]
             | contains(["check", "console", "inventory", "pypi-verify / verify"])
           ' >/dev/null
-          gh api --paginate "$api/actions/runs/$CI_RUN/artifacts?per_page=100" |
-            jq -se --arg name "roplu-distributions-$APPROVED_SHA" '
-              [.[].artifacts[] | select(.name == $name and .expired == false)] | length == 1
-            ' >/dev/null
+          artifact_id=$(gh api --paginate "$api/actions/runs/$CI_RUN/artifacts?per_page=100" |
+            jq -ser --arg name "roplu-distributions-$APPROVED_SHA" '
+              [.[].artifacts[] | select(.name == $name and .expired == false)]
+              | select(length == 1) | .[0]
+              | select(.digest | test("^sha256:[a-f0-9]{64}$"))
+              | .id
+            ')
+          [[ "$artifact_id" =~ ^[1-9][0-9]*$ ]]
+          printf 'artifact_id=%s\n' "$artifact_id" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
@@ -69,7 +78,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.ci_run }}
-          name: roplu-distributions-${{ inputs.commit }}
+          artifact-ids: ${{ steps.source.outputs.artifact_id }}
           path: verified
           digest-mismatch: error
       - name: Verify and record the proposed upload files
@@ -90,7 +99,9 @@ jobs:
             printf 'CI run %s\n\n' "$CI_RUN"
             sed 's/^/    /' verified-pypi/SHA256SUMS
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Require a protected main-only PyPI environment and a separate reviewer
+      - &protection
+        name: Require the protected main-only PyPI environment and a separate named reviewer
+        id: protection
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,20 +109,30 @@ jobs:
           TRIGGER_ACTOR: ${{ github.triggering_actor }}
         run: |
           set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
           api="/repos/$GITHUB_REPOSITORY/environments/pypi"
-          gh api "$api" | jq -e --arg dispatcher "$DISPATCH_ACTOR" --arg trigger "$TRIGGER_ACTOR" '
+          environment=$(gh api "$api")
+          branches=$(gh api --paginate "$api/deployment-branch-policies?per_page=100" |
+            jq -cse '[.[].branch_policies[] | {id, name, type}]')
+          jq -e --argjson branches "$branches" '
             .name == "pypi" and .can_admins_bypass == false
             and .deployment_branch_policy.protected_branches == false
             and .deployment_branch_policy.custom_branch_policies == true
-            and any(.protection_rules[]; .type == "required_reviewers"
-              and .prevent_self_review == true
-              and any(.reviewers[]; .type == "Team"
-                or (.type == "User" and .reviewer.login != $dispatcher and .reviewer.login != $trigger)))
-          ' >/dev/null
-          gh api --paginate "$api/deployment-branch-policies?per_page=100" | jq -se '
-            [.[].branch_policies[] | {name, type}] == [{"name":"main","type":"branch"}]
-          ' >/dev/null
+            and ($branches | map({name, type}) == [{"name":"main","type":"branch"}])
+          ' <<< "$environment" >/dev/null
+          reviewers=$(jq -ce --arg dispatcher "$DISPATCH_ACTOR" --arg trigger "$TRIGGER_ACTOR" '
+            [.protection_rules[] | select(.type == "required_reviewers" and .prevent_self_review == true)
+              | .reviewers[] | select(.type == "User")
+              | .reviewer | select(.login != $dispatcher and .login != $trigger) | .id]
+            | sort | unique | select(length > 0)
+          ' <<< "$environment")
+          policy_sha=$(jq -cS --argjson branches "$branches" --argjson reviewers "$reviewers" '
+            {id, name, can_admins_bypass, deployment_branch_policy, branches:$branches, reviewers:$reviewers}
+          ' <<< "$environment" | sha256sum | cut -d ' ' -f1)
+          printf 'policy_sha=%s\nenvironment_id=%s\nreviewers=%s\n' \
+            "$policy_sha" "$(jq -er .id <<< "$environment")" "$reviewers" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        id: bundle
         if: inputs.publish
         with:
           name: roplu-pypi-upload-${{ github.run_attempt }}
@@ -125,21 +146,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: roplu-pypi-upload-${{ github.run_attempt }}
-          path: verified-pypi
-          digest-mismatch: error
-      - name: Check the verified file set, current main and version availability
+      - name: Match the staged artifact ID and transport digest
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE_ID: ${{ needs.verify.outputs.bundle_id }}
+          BUNDLE_DIGEST: ${{ needs.verify.outputs.bundle_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$BUNDLE_ID" =~ ^[1-9][0-9]*$ && "$BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$BUNDLE_ID" |
+            jq -e --arg digest "sha256:$BUNDLE_DIGEST" --argjson run "$GITHUB_RUN_ID" '
+              .digest == $digest and .expired == false and .workflow_run.id == $run
+            ' >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.bundle_id }}
+          path: verified-pypi
+          digest-mismatch: error
+      - *protection
+      - name: Check recorded approval, verified files, current main and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_SHA: ${{ steps.protection.outputs.policy_sha }}
+          APPROVED_POLICY_SHA: ${{ needs.verify.outputs.policy_sha }}
+          ENVIRONMENT_ID: ${{ steps.protection.outputs.environment_id }}
+          ELIGIBLE_REVIEWERS: ${{ steps.protection.outputs.reviewers }}
           EXPECTED_SUMS_SHA: ${{ needs.verify.outputs.sums_sha }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
+          [[ "$POLICY_SHA" =~ ^[a-f0-9]{64}$ && "$POLICY_SHA" == "$APPROVED_POLICY_SHA" ]]
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson environment "$ENVIRONMENT_ID" --argjson reviewers "$ELIGIBLE_REVIEWERS" '
+              any(.[]; .state == "approved"
+                and (.user.id as $id | $reviewers | index($id) != null)
+                and any(.environments[]; .id == $environment and .name == "pypi"))
+            ' >/dev/null
           gh api "/repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$APPROVED_SHA" '
             .protected and .commit.sha == $sha
           ' >/dev/null

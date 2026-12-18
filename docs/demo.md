@@ -20,7 +20,7 @@ mkdir -p "$PWD/.roplu-demo"
 root=$(mktemp -d "$PWD/.roplu-demo/run.XXXXXXXX")
 printf 'Keep this directory: %s\n' "$root"
 uv build --offline --wheel
-wheel=dist/roplu-0.2.0-py3-none-any.whl
+wheel=dist/roplu-0.2.1-py3-none-any.whl
 digest=$(python3 -I -c 'import hashlib, pathlib, sys
 print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$wheel")
 sh deployment/install.sh "$wheel" "$digest" "$root/controller"

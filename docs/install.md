@@ -20,7 +20,7 @@ set -eu
 umask 077
 uv --version
 uv build --offline
-wheel=dist/roplu-0.2.0-py3-none-any.whl
+wheel=dist/roplu-0.2.1-py3-none-any.whl
 digest=$(python3 -I -c 'import hashlib, pathlib, sys
 print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$wheel")
 root="$PWD/.roplu-demo"

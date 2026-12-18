@@ -40,6 +40,17 @@ CI also downloads its own verified artifact and checks Python distribution
 metadata with `twine check --strict`. This check uses read permissions and
 produces a job summary for the exact source commit.
 
+## Verify a PyPI candidate
+
+Manually run `pypi-publish.yml` on `main` with its full commit SHA and the
+successful CI run ID for that commit. Keep `publish` off to verify the files
+and record their digests in the job summary.
+
+An approved publication reuses the same wheel and source distribution from
+that CI run. It requires explicit `publish` opt-in and approval through the
+protected `pypi` environment. The publishing job requires the version to be absent
+from PyPI and compares the public PyPI file digests after upload.
+
 ## Contents and scope
 
 | File | Purpose |

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 · Bounded recovery and portable records
+
+- Continue a bounded recovery pass with the explicit `after_id` cursor. Persistent holds no longer prevent an operator from reaching later attempts; each attempt is rechecked and no workload is redispatched. [#17](https://github.com/sipyourdrink-ltd/roplu/pull/17)
+- Verify portable execution records against exact local artifact files. Missing or changed files cannot pass the consistency check; this does not authenticate the producer. [#11](https://github.com/sipyourdrink-ltd/roplu/pull/11)
+
 ## 0.3.1 · Snapshot restore
 
 - If snapshot publication fails, `roplu-admin restore` tries to remove the empty directory it created. Retry manually at the same path only if it is absent. If anything remains, inspect it first. [#15](https://github.com/sipyourdrink-ltd/roplu/pull/15)

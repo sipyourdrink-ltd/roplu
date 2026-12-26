@@ -20,7 +20,7 @@ At each turn, the guest describes an observation and offers two named tools. Loc
 2. If the selection fails, keep that decision in the trace. The guest excludes the damaged candidate and verifies the remaining copy. The model now chooses `recover_backup` (SQLite backup) or `recover_copy` (byte-for-byte copy). Both operate on the verified copy only. If no copy verifies, stop the handoff.
 3. The guest reopens the restored database. The model selects `integrity_check` or `quick_check`. Expect two decisions on the direct path and three after a rejection. A checksum failure never authorizes another VM.
 
-The guest records the token, tool, prompt digest and elapsed milliseconds for each turn. Python verifies the result independently of the tool choice. The 8,192-byte check assumes this fixture and SQLite page layout. A different page size can invalidate the drill.
+The guest records the token, tool, prompt digest and elapsed milliseconds for each turn. Python verifies the result independently of the tool choice. Both snapshot tools use 4,096-byte pages with auto-vacuum disabled. This keeps the 22-row fixture at two pages (8,192 bytes) across SQLite builds with different defaults. The damaged copy contains only the first page.
 
 ## What the recorded exercise established
 
@@ -43,6 +43,40 @@ The completed path used ephemeral IPv4 on all three VMs, with inbound
 connections denied. A second resource check confirmed teardown after
 each attempt. The workflow's boundary and readiness checks ran separately
 on the controller. The three-stage helper does not sign off those checks.
+
+## Check snapshot layout locally
+
+On Linux, use a Python 3.12+ build that links to `libsqlite3.so.0` and set
+`SQLITE3_C` to the path of the SQLite amalgamation (`sqlite3.c`). From the
+repository root, check the library defaults on a fresh temporary database,
+then run the guest and provider tests with scripted choices and offline fixtures.
+
+```sh
+(
+  set -eu
+  lib=$(mktemp -d)
+  trap 'rm -rf "$lib"' EXIT
+  make setup PYTHON=/usr/bin/python3 CHECK_ENV="$lib/checks"
+  py="$lib/checks/bin/python"
+  cc -shared -fPIC -DSQLITE_DEFAULT_AUTOVACUUM=1 -DSQLITE_DEFAULT_PAGE_SIZE=8192 \
+    "$SQLITE3_C" -o "$lib/libsqlite3.so.0" -lm -ldl -pthread
+  export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  "$py" - <<'PY'
+from contextlib import closing
+import sqlite3
+
+with closing(sqlite3.connect("")) as db:
+    assert db.execute("PRAGMA auto_vacuum").fetchone() == (1,)
+    assert db.execute("PRAGMA page_size").fetchone() == (8192,)
+PY
+  PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=src:. "$py" -m pytest -q -rs \
+    tests/test_guest*.py tests/test_provider_guest.py
+)
+```
+
+Use `4096` in both page-size settings to isolate the effect of auto-vacuum.
+Setting `PRAGMA auto_vacuum=FULL` after connecting writes a database header,
+so it cannot reproduce the initial state of an empty file on this build.
 
 ## Before authorizing a VM
 

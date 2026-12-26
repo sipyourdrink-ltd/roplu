@@ -73,16 +73,38 @@ class GuestRecoveryTests(unittest.TestCase):
                 raw = zlib.decompress(
                     base64.b64decode(report["snapshot"], validate=True)
                 )
+                self.assertEqual(len(raw), 8192)
                 self.assertEqual(guest.sha(raw), report["image_sha256"])
                 image = self.root / f"{method}.db"
                 image.write_bytes(raw)
                 with closing(
                     sqlite3.connect(image.as_uri() + "?mode=ro&immutable=1", uri=True)
                 ) as db:
+                    self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (4096,))
+                    self.assertEqual(db.execute("PRAGMA auto_vacuum").fetchone(), (0,))
                     self.assertEqual(
                         db.execute("PRAGMA integrity_check").fetchall(), [("ok",)]
                     )
                     self.assertEqual(guest.read_rows(db), EXPECTED)
+
+    def test_both_snapshot_methods_restore_with_larger_default_pages(self):
+        connect = sqlite3.connect
+
+        def large_pages(path):
+            fresh = not Path(path).exists()
+            db = connect(path)
+            if fresh:
+                db.execute("PRAGMA page_size=8192")
+            return db
+
+        for tokens in ("AA", "BB"):
+            with self.subTest(tokens=tokens):
+                with patch.object(sqlite3, "connect", large_pages):
+                    snapshot = self.stage(0, tokens)
+                raw = zlib.decompress(base64.b64decode(snapshot["snapshot"]))
+                self.assertEqual(len(raw), 8192)
+                restored = self.stage(1, "BA", prior=snapshot)
+                self.assertEqual(restored["rows"], EXPECTED)
 
     def test_restore_and_audit_both_orders_and_tool_paths(self):
         snapshot = self.stage(0, "AB")
